@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: btc-radar-adaptive-tp1-demo
+    runtime: python
+    plan: free
+    buildCommand: echo no-dependencies
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
