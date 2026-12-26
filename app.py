@@ -65,7 +65,9 @@ def market(interval='5m'):
                 raise ValueError('Invalid or stale candles')
             return arr
         except (urllib.error.URLError, TimeoutError, ValueError, OSError, KeyError) as exc:
-            errors.append(f'{host.split("//")[1]}: {type(exc).__name__}')
+            detail = f'HTTP {exc.code}' if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+            errors.append(f'{host.split("//")[1]}: {detail}')
+            print(f'Binance {interval}: {errors[-1]}', flush=True)
     raise RuntimeError('All Binance Futures hosts unavailable: ' + ' | '.join(errors))
 
 
@@ -195,7 +197,7 @@ def scanner_loop():
                 state['status'] = 'OFFLINE: ' + str(exc)[:190] + ' — no new trades'
                 state['signal'] = 'OFFLINE'
                 state['last_scan_utc'] = utc_iso()
-        time.sleep(max(1, INTERVAL - (time.monotonic() - started)))
+        time.sleep(max(1, (30 if state['signal'] == 'OFFLINE' else INTERVAL) - (time.monotonic() - started)))
 
 
 class Handler(BaseHTTPRequestHandler):
