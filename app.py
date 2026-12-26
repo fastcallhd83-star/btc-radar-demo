@@ -14,7 +14,9 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse
 
-HOSTS = ('https://fapi.binance.com', 'https://fapi1.binance.com', 'https://fapi2.binance.com')
+HOSTS = ('https://fapi.binance.com',)
+BACKOFF_UNTIL = 0.0
+BACKOFF_SECONDS = 300
 HERE = Path(__file__).resolve().parent
 INTERVAL = 10
 LOCK = threading.RLock()
@@ -49,6 +51,9 @@ def ema(arr, n):
 
 
 def market(interval='5m'):
+    global BACKOFF_UNTIL, BACKOFF_SECONDS
+    if time.monotonic() < BACKOFF_UNTIL:
+        raise RuntimeError('Binance cooldown: retry in %d seconds' % (BACKOFF_UNTIL-time.monotonic()))
     errors = []
     now_ms = time.time() * 1000
     stale_ms = {'1h': 3660000, '15m': 960000, '5m': 360000}[interval]
@@ -65,6 +70,13 @@ def market(interval='5m'):
                 raise ValueError('Invalid or stale candles')
             return arr
         except (urllib.error.URLError, TimeoutError, ValueError, OSError, KeyError) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code in (418, 429):
+                retry = exc.headers.get('Retry-After', '') if exc.headers else ''
+                delay = max(BACKOFF_SECONDS, int(retry) if retry.isdigit() else 0, 900 if exc.code == 418 else 60)
+                BACKOFF_UNTIL = time.monotonic() + delay
+                BACKOFF_SECONDS = min(86400, max(delay * 2, BACKOFF_SECONDS))
+                print(f'Binance HTTP {exc.code}: pausing requests for {delay}s', flush=True)
+                raise RuntimeError(f'Binance HTTP {exc.code}: cooldown {delay}s') from exc
             detail = f'HTTP {exc.code}' if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             errors.append(f'{host.split("//")[1]}: {detail}')
             print(f'Binance {interval}: {errors[-1]}', flush=True)
@@ -192,6 +204,8 @@ def scanner_loop():
             h = market('1h')
             q = market('15m')
             run_scan(a, h, q)
+            global BACKOFF_SECONDS
+            BACKOFF_SECONDS = 300
         except Exception as exc:
             with LOCK:
                 state['status'] = 'OFFLINE: ' + str(exc)[:190] + ' — no new trades'
